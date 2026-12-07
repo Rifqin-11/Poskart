@@ -2,6 +2,7 @@
 
 import {
   getAdminContext,
+  getAdminMembership,
   verifyRole,
 } from "@/server/admin/context";
 import {
@@ -48,12 +49,14 @@ function assertFrameCategoryHasPhotoSlot(
 
 async function assertFrameCategoryAccess(
   supabase: Awaited<ReturnType<typeof verifyRole>>["supabase"],
+  organizationId: string,
   frameCategoryId: string | null,
 ) {
   if (!frameCategoryId) return;
   const { data, error } = await supabase
     .from("frame_categories")
     .select("id")
+    .eq("organization_id", organizationId)
     .eq("id", frameCategoryId)
     .maybeSingle();
   if (error || !data) {
@@ -63,11 +66,14 @@ async function assertFrameCategoryAccess(
 
 export async function getTemplates(): Promise<Template[]> {
   const { supabase } = await getAdminContext();
+  const membership = await getAdminMembership();
+  if (!membership) throw new Error("Organization not found.");
   const { data, error } = await supabase
     .from("templates")
     .select(
       "id,name,category,status,assigned_booths,created_at,updated_at_label,display_order,usage_count,tagline,photo_count,accent_color,frame_category_id,frame_image_url,frame_layout,is_default,print_length_mm",
     )
+    .eq("organization_id", membership.organizationId)
     .order("display_order", { ascending: true })
     .order("updated_at", { ascending: false });
 
@@ -122,16 +128,17 @@ export async function getFrameUsageInsights(
 export async function createTemplate(
   values: TemplateFormValues,
 ): Promise<string> {
-  const { supabase } = await verifyRole(["owner", "admin", "designer"]);
+  const { supabase, organizationId } = await verifyRole(["owner", "admin", "designer"]);
   assertFrameCategoryHasPhotoSlot(values.category, values.frameLayout);
   const now = new Date().toISOString();
   const id = `TPL-${Date.now()}`;
   const photoCount = countUsableFramePhotoSlots(values.frameLayout);
   const frameCategoryId = normalizeFrameCategoryId(values.frameCategoryId);
-  await assertFrameCategoryAccess(supabase, frameCategoryId);
+  await assertFrameCategoryAccess(supabase, organizationId, frameCategoryId);
   const { data: lastTemplate, error: orderError } = await supabase
     .from("templates")
     .select("display_order")
+    .eq("organization_id", organizationId)
     .order("display_order", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -143,6 +150,7 @@ export async function createTemplate(
 
   const { error } = await supabase.from("templates").insert({
     id,
+    organization_id: organizationId,
     name: values.name,
     category: values.category,
     status: values.status,
@@ -230,7 +238,7 @@ export async function updateTemplate(
   id: string,
   values: Partial<TemplateFormValues>,
 ): Promise<void> {
-  const { supabase } = await verifyRole(["owner", "admin", "designer"]);
+  const { supabase, organizationId } = await verifyRole(["owner", "admin", "designer"]);
   const patch: Record<string, unknown> = {
     updated_at: new Date().toISOString(),
     updated_at_label: "just now",
@@ -243,7 +251,7 @@ export async function updateTemplate(
   if (values.accentColor !== undefined) patch.accent_color = values.accentColor;
   if (values.frameCategoryId !== undefined) {
     const frameCategoryId = normalizeFrameCategoryId(values.frameCategoryId);
-    await assertFrameCategoryAccess(supabase, frameCategoryId);
+    await assertFrameCategoryAccess(supabase, organizationId, frameCategoryId);
     patch.frame_category_id = frameCategoryId;
   }
   if (values.frameImageUrl !== undefined)
@@ -254,6 +262,7 @@ export async function updateTemplate(
       const existing = await supabase
         .from("templates")
         .select("category")
+        .eq("organization_id", organizationId)
         .eq("id", id)
         .maybeSingle();
       if (existing.error) {
@@ -272,7 +281,11 @@ export async function updateTemplate(
     patch.print_length_mm = normalizePrintLengthMm(values.printLengthMm);
   }
 
-  const { error } = await supabase.from("templates").update(patch).eq("id", id);
+  const { error } = await supabase
+    .from("templates")
+    .update(patch)
+    .eq("organization_id", organizationId)
+    .eq("id", id);
   if (error) throw new Error(`Unable to update template: ${error.message}`);
 }
 
@@ -283,12 +296,13 @@ function normalizePrintLengthMm(value: number | undefined) {
 }
 
 export async function deleteTemplate(id: string): Promise<void> {
-  const { supabase } = await verifyRole(["owner", "admin", "designer"]);
+  const { supabase, organizationId } = await verifyRole(["owner", "admin", "designer"]);
 
   // Check if this template is still assigned to any device before deleting.
   const { data: assignments, error: assignmentError } = await supabase
     .from("device_frame_templates")
     .select("device_id, devices(name)")
+    .eq("organization_id", organizationId)
     .eq("template_id", id)
     .limit(5);
 
@@ -314,7 +328,11 @@ export async function deleteTemplate(id: string): Promise<void> {
     );
   }
 
-  const { error } = await supabase.from("templates").delete().eq("id", id);
+  const { error } = await supabase
+    .from("templates")
+    .delete()
+    .eq("organization_id", organizationId)
+    .eq("id", id);
   if (error) throw new Error("Frame could not be deleted. Please try again.");
 }
 
@@ -337,9 +355,9 @@ export async function moveTemplateToFrameCategory(
 ): Promise<void> {
   if (templateIds.length === 0) return;
 
-  const { supabase } = await verifyRole(["owner", "admin", "designer"]);
+  const { supabase, organizationId } = await verifyRole(["owner", "admin", "designer"]);
   const normalizedFrameCategoryId = frameCategoryId?.trim() || null;
-  await assertFrameCategoryAccess(supabase, normalizedFrameCategoryId);
+  await assertFrameCategoryAccess(supabase, organizationId, normalizedFrameCategoryId);
 
   const { error } = await supabase.rpc("move_template_to_frame_category", {
     target_template_id: templateId,

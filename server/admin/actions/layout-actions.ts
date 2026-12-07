@@ -1,6 +1,10 @@
 "use server";
 
-import { getAdminContext, verifyRole } from "@/server/admin/context";
+import {
+  getAdminContext,
+  getAdminMembership,
+  verifyRole,
+} from "@/server/admin/context";
 import { sanitizeLayoutSchema } from "@/lib/builder/schema";
 import { assertRequiredBuilderElements } from "@/lib/builder/required-elements";
 import { normalizeAssetReferences } from "@/lib/assets/asset-url";
@@ -18,9 +22,12 @@ import {
 
 export async function getLayoutSchemas(): Promise<LayoutSchemaRow[]> {
   const { supabase } = await getAdminContext();
+  const membership = await getAdminMembership();
+  if (!membership) throw new Error("Organization not found.");
   const { data, error } = await supabase
     .from("layout_schemas")
     .select("id,name,status,schema,is_active,created_at,updated_at")
+    .eq("organization_id", membership.organizationId)
     .order("updated_at", { ascending: false });
 
   if (error) throw new Error(`Unable to load layout schemas: ${error.message}`);

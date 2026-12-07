@@ -1,7 +1,11 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
-import { getAdminContext, verifyRole } from "@/server/admin/context";
+import {
+  getAdminContext,
+  getAdminMembership,
+  verifyRole,
+} from "@/server/admin/context";
 import type { FrameCategory } from "@/types/template";
 
 type FrameCategoryRow = {
@@ -30,9 +34,12 @@ function mapCategory(row: FrameCategoryRow): FrameCategory {
 
 export async function getFrameCategories(): Promise<FrameCategory[]> {
   const { supabase } = await getAdminContext();
+  const membership = await getAdminMembership();
+  if (!membership) throw new Error("Organization not found.");
   const { data, error } = await supabase
     .from("frame_categories")
     .select("id,name,display_order")
+    .eq("organization_id", membership.organizationId)
     .order("display_order", { ascending: true })
     .order("created_at", { ascending: true });
 

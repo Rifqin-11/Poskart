@@ -1,6 +1,11 @@
 "use server";
 
-import { getAdminContext, getAdminProfileRole, verifyRole } from "@/server/admin/context";
+import {
+  getAdminContext,
+  getAdminMembership,
+  getAdminProfileRole,
+  verifyRole,
+} from "@/server/admin/context";
 import { getPairingForAdminCode } from "@/lib/kiosk/device-pairings";
 import { requireOperationalSubscription } from "@/server/subscription/operational-access";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -32,13 +37,19 @@ import {
 
 export async function getDevices(): Promise<Device[]> {
   const { supabase } = await getAdminContext();
+  const membership = await getAdminMembership();
+  if (!membership) throw new Error("Organization not found.");
   const [{ data, error }, errorGroupsResult, layoutResult] = await Promise.all([
     supabase
       .from("devices")
       .select(BOOTH_COLUMNS)
+      .eq("organization_id", membership.organizationId)
       .order("name", { ascending: true }),
     supabase.rpc("get_device_error_open_counts"),
-    supabase.from("layout_schemas").select("id,name"),
+    supabase
+      .from("layout_schemas")
+      .select("id,name")
+      .eq("organization_id", membership.organizationId),
   ]);
 
   const devices = assertSupabaseResult(
